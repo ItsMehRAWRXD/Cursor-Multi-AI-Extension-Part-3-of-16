@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Kimi + Ollama Chat</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #1a1a1a; color: #fff; font-family: 'Segoe UI', Arial, sans-serif; height: 100vh; }
+        .container { display: flex; flex-direction: column; height: 100vh; max-width: 900px; margin: 0 auto; }
+        .header { background: #2d2d2d; padding: 15px; text-align: center; border-bottom: 1px solid #444; }
+        .model-selector { margin: 10px 0; display: flex; gap: 10px; align-items: center; justify-content: center; }
+        .model-selector select { background: #333; color: #fff; border: 1px solid #555; padding: 8px; border-radius: 5px; }
+        .api-key { margin: 5px 0; }
+        .api-key input { background: #333; color: #fff; border: 1px solid #555; padding: 5px; border-radius: 3px; width: 300px; }
+        .chat-area { flex: 1; overflow-y: auto; padding: 15px; background: #1e1e1e; }
+        .message { margin-bottom: 12px; padding: 8px 12px; border-radius: 8px; max-width: 85%; }
+        .user-message { background: #0066cc; margin-left: auto; text-align: right; }
+        .ai-message { background: #333; margin-right: auto; }
+        .kimi-message { background: #4a148c; margin-right: auto; }
+        .input-area { background: #2d2d2d; padding: 15px; border-top: 1px solid #444; }
+        .input-container { display: flex; gap: 8px; }
+        .input-container input { flex: 1; padding: 10px; background: #333; border: 1px solid #555; color: #fff; border-radius: 5px; }
+        .send-btn { background: #0066cc; color: #fff; border: none; padding: 10px 16px; border-radius: 5px; cursor: pointer; }
+        .send-btn:disabled { background: #666; cursor: not-allowed; }
+        .status { text-align: center; color: #888; font-size: 0.8em; margin: 5px 0; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 Kimi + Ollama Chat</h1>
+            <div class="model-selector">
+                <label>Model: </label>
+                <select id="modelSelect">
+                    <option value="kimi-2">Kimi 2.0 (Cloud)</option>
+                    <option value="kimi-1.5">Kimi 1.5 (Cloud)</option>
+                    <option value="codellama:7b">CodeLlama 7B (Local)</option>
+                    <option value="llama3.2:3b">Llama 3.2 3B (Local)</option>
+                    <option value="qwen2.5:3b">Qwen 2.5 3B (Local)</option>
+                </select>
+            </div>
+            <div class="api-key">
+                <input type="password" id="kimiKey" placeholder="Kimi API Key (for cloud models)" style="font-size: 12px;">
+            </div>
+            <div class="status" id="status">Ready</div>
+        </div>
+
+        <div class="chat-area" id="chatArea">
+            <div class="message ai-message">
+                Hello! Choose between Kimi (infinite context) or local Ollama models. Kimi requires an API key from Moonshot AI.
+            </div>
+        </div>
+
+        <div class="input-area">
+            <div class="input-container">
+                <input type="text" id="messageInput" placeholder="Type your message..." onkeypress="handleKeyPress(event)">
+                <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const chatArea = document.getElementById('chatArea');
+        const messageInput = document.getElementById('messageInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const status = document.getElementById('status');
+        const modelSelect = document.getElementById('modelSelect');
+        const kimiKey = document.getElementById('kimiKey');
+
+        function addMessage(content, isUser = false, isKimi = false) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${isUser ? 'user-message' : (isKimi ? 'kimi-message' : 'ai-message')}`;
+            messageDiv.textContent = content;
+            chatArea.appendChild(messageDiv);
+            chatArea.scrollTop = chatArea.scrollHeight;
+        }
+
+        function setStatus(text) {
+            status.textContent = text;
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter') {
+                sendMessage();
+            }
+        }
+
+        async function sendToKimi(message, model) {
+            const apiKey = kimiKey.value.trim();
+            if (!apiKey) {
+                throw new Error('Kimi API key required');
+            }
+
+            const modelMap = {
+                'kimi-2': 'moonshot-v1-32k',
+                'kimi-1.5': 'moonshot-v1-8k'
+            };
+
+            const response = await fetch('https://api.moonshot.cn/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiKey}`
+                },
+                body: JSON.stringify({
+                    model: modelMap[model] || 'moonshot-v1-8k',
+                    messages: [{ role: 'user', content: message }],
+                    temperature: 0.7
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error(`Kimi API error: ${response.status}`);
+            }
+
+            const data = await response.json();
+            return data.choices[0].message.content;
+        }
+
+        async function sendToOllama(message, model) {
+            const response = await fetch('http://localhost:11434/api/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: model,
+                    prompt: message,
+                    stream: false
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error(`Ollama error: ${response.status}`);
+            }
+
+            const data = await response.json();
+            return data.response;
+        }
+
+        async function sendMessage() {
+            const message = messageInput.value.trim();
+            if (!message) return;
+
+            const selectedModel = modelSelect.value;
+            const isKimi = selectedModel.startsWith('kimi');
+            
+            addMessage(message, true);
+            messageInput.value = '';
+            
+            sendBtn.disabled = true;
+            setStatus(isKimi ? 'Kimi thinking...' : 'Ollama thinking...');
+
+            try {
+                let response;
+                if (isKimi) {
+                    response = await sendToKimi(message, selectedModel);
+                    addMessage(response, false, true);
+                } else {
+                    response = await sendToOllama(message, selectedModel);
+                    addMessage(response, false, false);
+                }
+                setStatus('Ready');
+
+            } catch (error) {
+                console.error('Error:', error);
+                addMessage(`Error: ${error.message}`, false, false);
+                setStatus('Error occurred');
+            } finally {
+                sendBtn.disabled = false;
+                messageInput.focus();
+            }
+        }
+
+        // Test connections
+        async function testConnections() {
+            try {
+                const response = await fetch('http://localhost:11434/api/tags');
+                if (response.ok) {
+                    const data = await response.json();
+                    setStatus(`Ollama: ${data.models?.length || 0} models | Kimi: API key needed`);
+                } else {
+                    setStatus('Ollama offline | Kimi: API key needed');
+                }
+            } catch (error) {
+                setStatus('Ollama offline | Kimi: API key needed');
+            }
+        }
+
+        testConnections();
+        messageInput.focus();
+    </script>
+</body>
+</html>
